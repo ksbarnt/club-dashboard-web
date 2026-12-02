@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import logging
+import random
+import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Optional
 from urllib.parse import urlsplit
 
@@ -11,10 +15,42 @@ from pyvexevents import VexEventsClient
 
 logger = logging.getLogger(__name__)
 
+MAX_RETRIES = 3  # retries of a 429, on top of the first attempt
+MAX_RETRY_WAIT = 120  # seconds; asked to wait longer than this, we give up
+
+_RATE_LIMIT_HEADERS = (
+    "Retry-After",
+    "X-RateLimit-Limit",
+    "X-RateLimit-Remaining",
+    "X-RateLimit-Reset",
+    "RateLimit",
+    "RateLimit-Policy",
+    "RateLimit-Limit",
+    "RateLimit-Remaining",
+    "RateLimit-Reset",
+)
+
+
+def _retry_delay(response: requests.Response, retry: int) -> float:
+    """Seconds to wait before retry number ``retry`` (1-based): what
+    Retry-After asks for (seconds or an HTTP date), else exponential backoff
+    with jitter so parallel workers don't all come back at once."""
+    value = (response.headers.get("Retry-After") or "").strip()
+    if value.isdigit():
+        return float(value)
+    if value:
+        try:
+            until = parsedate_to_datetime(value)
+            return max(0.0, (until - datetime.now(timezone.utc)).total_seconds())
+        except (TypeError, ValueError):
+            pass
+    return 2 ** (retry - 1) + random.random()
+
 
 class _LoggingSession(requests.Session):
-    """Logs every outgoing request and the status it got back. Headers are
-    deliberately never logged -- they carry the API token."""
+    """Logs every outgoing request and the status it got back, and retries
+    429 (rate limited) responses. Request headers are deliberately never
+    logged -- they carry the API token."""
 
     def send(self, request: requests.PreparedRequest, **kwargs) -> requests.Response:
         url = urlsplit(request.url)
@@ -22,15 +58,46 @@ class _LoggingSession(requests.Session):
         if isinstance(body, bytes):
             body = body.decode("utf-8", errors="replace")
         summary = f"{request.method} path={url.path} query={url.query or '-'} body={body or '-'}"
-        logger.info("VEX request: %s", summary)
-        try:
-            response = super().send(request, **kwargs)
-        except requests.RequestException as exc:
-            # No HTTP status to report: the request never got a response.
-            logger.warning("VEX no response: %s error=%s", summary, type(exc).__name__)
-            raise
-        logger.info("VEX response: %s status=%s", summary, response.status_code)
-        return response
+
+        retry = 0
+        while True:
+            note = f" (retry {retry}/{MAX_RETRIES})" if retry else ""
+            logger.info("VEX request%s: %s", note, summary)
+            try:
+                response = super().send(request, **kwargs)
+            except requests.RequestException as exc:
+                # No HTTP status to report: the request never got a response.
+                logger.warning("VEX no response%s: %s error=%s", note, summary, type(exc).__name__)
+                raise
+
+            if response.status_code != 429:
+                logger.info("VEX response%s: %s status=%s", note, summary, response.status_code)
+                return response
+
+            limits = " ".join(
+                f"{name}={response.headers[name]!r}"
+                for name in _RATE_LIMIT_HEADERS
+                if name in response.headers
+            )
+            delay = _retry_delay(response, retry + 1)
+            if retry >= MAX_RETRIES:
+                action = "giving up: no retries left"
+            elif delay > MAX_RETRY_WAIT:
+                action = f"giving up: asked to wait {delay:.0f}s"
+            else:
+                action = f"retrying in {delay:.1f}s"
+            logger.warning(
+                "VEX response%s: %s status=429 %s; %s",
+                note,
+                summary,
+                limits or "(no rate-limit headers)",
+                action,
+            )
+            if not action.startswith("retrying"):
+                return response
+            response.close()
+            time.sleep(delay)
+            retry += 1
 
 
 # Reused across every request for connection pooling. Never closed until

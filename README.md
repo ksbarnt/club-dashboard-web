@@ -43,7 +43,9 @@ Alternatively, `gunicorn -w 2 -b 0.0.0.0:8000 wsgi:application` still works as a
 
 ## Logs
 
-The app logs to `instance/logs/club_dashboard.log`, including each VEX Events API request (method, path, query, body) and the HTTP status of its response. Headers, and so the API token, are never logged. The file rotates weekly (Monday at midnight, server time) and the 4 most recent prior files are kept. Like the scheduler, rotation assumes a single process.
+The app logs to `instance/logs/club_dashboard.log`, including each VEX Events API request (method, path, query, body) and the HTTP status of its response. Request headers, and so the API token, are never logged. The file rotates weekly (Monday at midnight, server time) and the 4 most recent prior files are kept. Like the scheduler, rotation assumes a single process.
+
+A 429 (rate limited) response is retried up to 3 times, waiting as long as `Retry-After` says, or with exponential backoff if it's absent; a requested wait over 120 seconds is not retried. Retries are marked `(retry n/3)`, and 429 entries include any rate-limit headers received.
 
 ## Using the dashboard
 
