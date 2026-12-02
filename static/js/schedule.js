@@ -3,7 +3,9 @@ import { showError, showWarnings, clearAlerts, el, eventLink, teamLink } from ".
 import { programTableClass } from "./theme.js";
 import { includes as showProgram } from "./program-filter.js";
 
-export const REFRESH_MS = 24 * 60 * 60 * 1000;
+// Only re-reads the server's cache (no VEX calls), to show the ranks the
+// background Active Teams refresh copies into it.
+export const REFRESH_MS = 5 * 60 * 1000;
 
 // [header, width] -- fixed widths keep columns aligned across event tables.
 const COLUMNS = [

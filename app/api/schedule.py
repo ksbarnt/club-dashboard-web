@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from flask import current_app, jsonify
@@ -100,6 +102,42 @@ def _finalist_ranks(client, division: Tuple[int, int]) -> Dict[int, int]:
     return {(r.get("team") or {}).get("id"): r.get("rank") for r in rows}
 
 
+# Held while writing the schedule cache: the schedule and active-teams
+# refreshes run on separate scheduler threads and both update it.
+cache_lock = threading.Lock()
+
+
+def _merge_active(payload: Dict[str, Any], active: Dict[str, Any]) -> bool:
+    """Copy the ranks in an Active Teams payload onto the matching schedule
+    rows. A missing rank never erases a known one. True if anything changed."""
+    changed = False
+    for table_key in PROGRAM_TABLE_KEY.values():
+        latest = {
+            (group["eventId"], team["number"]): team
+            for group in active.get(table_key) or []
+            for team in group["teams"]
+        }
+        for group in payload.get(table_key) or []:
+            for row in group["teams"]:
+                team = latest.get((group["eventId"], row["number"]))
+                if team is None:
+                    continue
+                for source, target in (("eventRank", "qualRank"), ("skillsRank", "skillsRank")):
+                    value = team.get(source)
+                    if value is not None and row.get(target) != value:
+                        row[target] = value
+                        changed = True
+    return changed
+
+
+def apply_active_results(active: Dict[str, Any]) -> None:
+    """Update the cached schedule from freshly fetched Active Teams data,
+    without any further VEX calls. The caller must hold ``cache_lock``."""
+    cached = db.get_cache("schedule")
+    if cached is not None and _merge_active(cached["payload"], active):
+        db.save_cache("schedule", cached["payload"])
+
+
 def refresh() -> Optional[Dict[str, Any]]:
     """Fetch fresh full-season Schedule data from VEX and cache it. Returns
     the payload on success, or ``None`` (after logging) if teams/token
@@ -117,6 +155,7 @@ def refresh() -> Optional[Dict[str, Any]]:
         current_app.logger.info("schedule refresh skipped: %s", exc)
         return None
 
+    started = datetime.now(timezone.utc)
     client = client_for(token)
     season_ids = {"VIQRC": settings.get("viqrcSeason"), "V5RC": settings.get("v5rcSeason")}
 
@@ -199,7 +238,13 @@ def refresh() -> Optional[Dict[str, Any]]:
         if table_key is not None:
             payload[table_key].append(g)
     payload.update({"warnings": warnings, "teamsConfigured": True})
-    db.save_cache("schedule", payload)
+    with cache_lock:
+        # This refresh can take a long time (rate limiting), so don't
+        # overwrite newer Active Teams results with what it fetched earlier.
+        active = db.get_cache("active_teams")
+        if active is not None and datetime.fromisoformat(active["updatedAt"]) >= started:
+            _merge_active(payload, active["payload"])
+        db.save_cache("schedule", payload)
     return payload
 
 

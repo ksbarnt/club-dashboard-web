@@ -5,7 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import Flask, render_template
+from flask import Flask, Response, render_template, request
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
@@ -48,6 +48,16 @@ def create_app() -> Flask:
     app.register_blueprint(auth_bp)
     app.register_blueprint(settings_bp)
     register_error_handlers(app)
+
+    @app.after_request
+    def _no_cache(response: Response) -> Response:
+        # Dashboard data can change quickly during events: stop browsers and
+        # proxies from serving a stored copy of the page or its data.
+        if request.path == "/" or request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        return response
 
     scheduler.start(app)
 

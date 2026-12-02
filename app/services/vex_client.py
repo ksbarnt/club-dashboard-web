@@ -52,7 +52,7 @@ def _retry_after(response: requests.Response) -> Optional[float]:
 
 
 class _LoggingSession(requests.Session):
-    """Logs every outgoing request and the status it got back, and retries
+    """Logs one line per attempt (the request and the status it got back), and retries
     429 (rate limited) responses. Request headers are deliberately never
     logged -- they carry the API token."""
 
@@ -66,16 +66,15 @@ class _LoggingSession(requests.Session):
         retry = 0
         while True:
             note = f" (retry {retry}/{MAX_RETRIES})" if retry else ""
-            logger.info("VEX request%s: %s", note, summary)
             try:
                 response = super().send(request, **kwargs)
             except requests.RequestException as exc:
                 # No HTTP status to report: the request never got a response.
-                logger.warning("VEX no response%s: %s error=%s", note, summary, type(exc).__name__)
+                logger.warning("VEX request%s: %s no response, error=%s", note, summary, type(exc).__name__)
                 raise
 
             if response.status_code != 429:
-                logger.info("VEX response%s: %s status=%s", note, summary, response.status_code)
+                logger.info("VEX request%s: %s status=%s", note, summary, response.status_code)
                 return response
 
             limits = " ".join(
@@ -93,7 +92,7 @@ class _LoggingSession(requests.Session):
             else:
                 action = f"retrying in {delay:.1f}s"
             logger.warning(
-                "VEX response%s: %s status=429 %s; %s",
+                "VEX request%s: %s status=429 %s; %s",
                 note,
                 summary,
                 limits or "(no rate-limit headers)",

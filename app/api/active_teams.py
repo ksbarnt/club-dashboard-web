@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from flask import current_app, jsonify
 from pyvexevents import VexEventsNotFoundError
 
-from . import api_bp
+from . import api_bp, schedule
 from ._common import get_active_settings, require_token
 from .. import db
 from ..services.concurrency import run_parallel
@@ -151,7 +151,9 @@ def refresh() -> Optional[Dict[str, Any]]:
         return event_groups
 
     payload = {"IQ": _finalize("IQ"), "V5": _finalize("V5"), "warnings": warnings, "teamsConfigured": True}
-    db.save_cache("active_teams", payload)
+    with schedule.cache_lock:
+        db.save_cache("active_teams", payload)
+        schedule.apply_active_results(payload)
     return payload
 
 
