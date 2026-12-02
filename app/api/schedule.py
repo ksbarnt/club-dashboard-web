@@ -51,6 +51,22 @@ def _elimination_result(matches: List[Dict[str, Any]], team_id: int) -> Optional
     return None
 
 
+def fetch_elimination_result(client, team_id: int, event_id: int) -> Optional[str]:
+    """One team's elimination result at one event, fetched from VEX."""
+    try:
+        matches = list(
+            client.iter_team_matches(
+                team_id,
+                events=[event_id],
+                rounds=[round_id.value for round_id, _ in _ELIM_ROUNDS],
+                per_page=250,
+            )
+        )
+    except VexEventsNotFoundError:
+        return None
+    return _elimination_result(matches, team_id)
+
+
 def _by_event(items) -> Dict[int, List[Dict[str, Any]]]:
     grouped: Dict[int, List[Dict[str, Any]]] = {}
     for item in items:
@@ -92,7 +108,7 @@ def _season_results(client, program: str, team_id: int, season_id: int) -> Dict[
     return results
 
 
-def _finalist_ranks(client, division: Tuple[int, int]) -> Dict[int, int]:
+def fetch_finalist_ranks(client, division: Tuple[int, int]) -> Dict[int, int]:
     """{team id: finals rank} for one (event id, division id). Only VIQRC
     publishes these."""
     try:
@@ -108,7 +124,7 @@ cache_lock = threading.Lock()
 
 
 def _merge_active(payload: Dict[str, Any], active: Dict[str, Any]) -> bool:
-    """Copy the ranks in an Active Teams payload onto the matching schedule
+    """Copy the ranks and finals results in an Active Teams payload onto the matching schedule
     rows. A missing rank never erases a known one. True if anything changed."""
     changed = False
     for table_key in PROGRAM_TABLE_KEY.values():
@@ -122,7 +138,11 @@ def _merge_active(payload: Dict[str, Any], active: Dict[str, Any]) -> bool:
                 team = latest.get((group["eventId"], row["number"]))
                 if team is None:
                     continue
-                for source, target in (("eventRank", "qualRank"), ("skillsRank", "skillsRank")):
+                for source, target in (
+                    ("eventRank", "qualRank"),
+                    ("finals", "finals"),
+                    ("skillsRank", "skillsRank"),
+                ):
                     value = team.get(source)
                     if value is not None and row.get(target) != value:
                         row[target] = value
@@ -187,7 +207,7 @@ def refresh() -> Optional[Dict[str, Any]]:
         if result["divisionId"] is not None
     }
     finalist_ranks = dict(
-        zip(divisions, run_parallel(divisions, lambda d: _finalist_ranks(client, d)))
+        zip(divisions, run_parallel(divisions, lambda d: fetch_finalist_ranks(client, d)))
     )
 
     groups: Dict[Tuple[str, int], Dict[str, Any]] = {}

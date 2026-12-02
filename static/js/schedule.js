@@ -3,7 +3,7 @@ import { showError, showWarnings, clearAlerts, el, eventLink, teamLink } from ".
 import { programTableClass } from "./theme.js";
 import { includes as showProgram } from "./program-filter.js";
 
-// Only re-reads the server's cache (no VEX calls), to show the ranks the
+// Only re-reads the server's cache (no VEX calls), to show the results the
 // background Active Teams refresh copies into it.
 export const REFRESH_MS = 5 * 60 * 1000;
 

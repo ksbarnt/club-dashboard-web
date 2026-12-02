@@ -18,11 +18,13 @@ from ..services.vex_client import client_for
 
 def _fetch_detail(client, team_id: int, event_id: int) -> Dict[str, Any]:
     event_rank: Optional[int] = None
+    division_id: Optional[int] = None
     try:
         page = client.get_team_rankings(team_id, events=[event_id])
         rankings = page.get("data") or []
         if rankings:
             event_rank = rankings[0].get("rank")
+            division_id = (rankings[0].get("division") or {}).get("id")
     except VexEventsNotFoundError:
         pass
 
@@ -46,6 +48,7 @@ def _fetch_detail(client, team_id: int, event_id: int) -> Dict[str, Any]:
 
     return {
         "eventRank": event_rank,
+        "divisionId": division_id,
         "skillsRank": skills_rank,
         "driverScore": driver_score,
         "driverAttempts": driver_attempts,
@@ -57,6 +60,37 @@ def _fetch_detail(client, team_id: int, event_id: int) -> Dict[str, Any]:
 # How far back to look for events that may still be running today. Leagues
 # are a single event spanning months, so a start-of-today filter misses them.
 _LOOKBACK_DAYS = 365
+
+
+def _add_finals(
+    client, pairs: List[Tuple[Dict[str, str], int, Dict[str, Any]]], details: List[Dict[str, Any]]
+) -> None:
+    """Set each detail's "finals": the finals rank (VIQRC) or elimination
+    result (V5RC). Teams without a qualification rank yet are skipped, to
+    save calls -- they can't have finals results."""
+    ranked = []
+    for (team_cfg, team_id, event), detail in zip(pairs, details):
+        division_id = detail.pop("divisionId")
+        detail["finals"] = None
+        if detail["eventRank"] is not None:
+            ranked.append((team_cfg["program"], team_id, event["id"], division_id, detail))
+
+    # One call per VIQRC division, shared by every tracked team in it.
+    divisions = list(
+        {(event_id, div) for program, _, event_id, div, _ in ranked if program == "VIQRC" and div is not None}
+    )
+    finalist_ranks = dict(
+        zip(divisions, run_parallel(divisions, lambda d: schedule.fetch_finalist_ranks(client, d)))
+    )
+
+    def _set(entry) -> None:
+        program, team_id, event_id, division_id, detail = entry
+        if program == "VIQRC":
+            detail["finals"] = finalist_ranks.get((event_id, division_id), {}).get(team_id)
+        elif program == "V5RC":
+            detail["finals"] = schedule.fetch_elimination_result(client, team_id, event_id)
+
+    run_parallel(ranked, _set)
 
 
 def _is_active_on(event: Dict[str, Any], day: date) -> bool:
@@ -129,6 +163,7 @@ def refresh() -> Optional[Dict[str, Any]]:
         return _fetch_detail(client, team_id, event["id"])
 
     details = run_parallel(active_pairs, _detail)
+    _add_finals(client, active_pairs, details)
 
     groups: Dict[str, Dict[int, Dict[str, Any]]] = {"IQ": {}, "V5": {}}
     for (team_cfg, _team_id, event), detail in zip(active_pairs, details):

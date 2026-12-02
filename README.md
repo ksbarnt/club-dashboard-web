@@ -50,7 +50,7 @@ A 429 (rate limited) response is retried up to 5 times, waiting as long as `Retr
 ## Using the dashboard
 
 1. Visit `/settings/login`, sign in with the password you hashed above, and configure the VEX API token, event region, seasons, and tracked teams at `/settings`.
-2. A background scheduler refreshes each dataset from the VEX Events API automatically, independent of anyone loading a page: Active Teams every 5 minutes, World Skills and Awards once a day. Schedule is also refreshed daily, and each Active Teams refresh copies its qualification and skills ranks into the Schedule data (finals results and awards update only with the daily refresh). The dashboard and its data are served with no-cache headers. Each also refreshes once immediately on startup. The Settings page has a **Refresh Now** button to trigger all three on demand and see when each last updated.
+2. A background scheduler refreshes each dataset from the VEX Events API automatically, independent of anyone loading a page: Active Teams every 5 minutes, World Skills and Awards once a day. Schedule is also refreshed daily, and each Active Teams refresh copies its qualification, finals and skills rankings into the Schedule data (awards update only with the daily refresh). The dashboard and its data are served with no-cache headers. Each also refreshes once immediately on startup. The Settings page has a **Refresh Now** button to trigger all three on demand and see when each last updated.
 3. The public dashboard at `/` (Active Teams, World Skills, Awards) just reads that cached data — no login needed to view it, and no live VEX API call happens on page load.
 4. The same cached data is readable externally:
 
