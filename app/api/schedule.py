@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
 
 from flask import current_app, jsonify
+from pyvexevents import MatchRound, VexEventsNotFoundError
 
 from . import api_bp
 from ._common import get_active_settings, require_token
@@ -12,6 +13,91 @@ from ..services.constants import PROGRAM_TABLE_KEY, team_sort_key
 from ..services.errors import MissingTokenError
 from ..services.resolve import resolve_team
 from ..services.vex_client import client_for
+
+
+# Elimination rounds, earliest first, with the label shown for a team that
+# was knocked out there.
+_ELIM_ROUNDS = [
+    (MatchRound.ROUND_OF_16, "Round of 16"),
+    (MatchRound.QUARTERFINALS, "Quarterfinalist"),
+    (MatchRound.SEMIFINALS, "Semifinalist"),
+    (MatchRound.FINALS, "Finalist"),
+]
+
+
+def _elimination_result(matches: List[Dict[str, Any]], team_id: int) -> Optional[str]:
+    """How far a team got in an event's elimination bracket (V5RC has no
+    finals ranking), or None if it played no elimination matches."""
+    for round_id, label in reversed(_ELIM_ROUNDS):
+        played = [m for m in matches if m.get("round") == round_id]
+        if not played:
+            continue
+        if round_id != MatchRound.FINALS:
+            return label
+        wins = losses = 0
+        for match in played:
+            ours = theirs = 0
+            for alliance in match.get("alliances") or []:
+                score = alliance.get("score") or 0
+                if any((t.get("team") or {}).get("id") == team_id for t in alliance.get("teams") or []):
+                    ours = score
+                else:
+                    theirs = score
+            wins += ours > theirs
+            losses += theirs > ours
+        return "Champion" if wins > losses else label
+    return None
+
+
+def _by_event(items) -> Dict[int, List[Dict[str, Any]]]:
+    grouped: Dict[int, List[Dict[str, Any]]] = {}
+    for item in items:
+        event_id = (item.get("event") or {}).get("id")
+        if event_id is not None:
+            grouped.setdefault(event_id, []).append(item)
+    return grouped
+
+
+def _season_results(client, program: str, team_id: int, season_id: int) -> Dict[int, Dict[str, Any]]:
+    """Per-event results for one team across a season, keyed by event id."""
+
+    def _fetch(method) -> Dict[int, List[Dict[str, Any]]]:
+        try:
+            return _by_event(method(team_id, seasons=[season_id], per_page=250))
+        except VexEventsNotFoundError:
+            return {}
+
+    rankings = _fetch(client.iter_team_rankings)
+    skills = _fetch(client.iter_team_skills)
+    awards = _fetch(client.iter_team_awards)
+    matches = _fetch(client.iter_team_matches) if program == "V5RC" else {}
+
+    results: Dict[int, Dict[str, Any]] = {}
+    for event_id in set(rankings) | set(skills) | set(awards) | set(matches):
+        ranking = (rankings.get(event_id) or [{}])[0]
+        results[event_id] = {
+            "qualRank": ranking.get("rank"),
+            "divisionId": (ranking.get("division") or {}).get("id"),
+            "finals": _elimination_result(matches.get(event_id, []), team_id),
+            "skillsRank": next(
+                (s["rank"] for s in skills.get(event_id, []) if s.get("rank") is not None), None
+            ),
+            "awards": [
+                a.get("title")
+                for a in sorted(awards.get(event_id, []), key=lambda a: a.get("order") or 0)
+            ],
+        }
+    return results
+
+
+def _finalist_ranks(client, division: Tuple[int, int]) -> Dict[int, int]:
+    """{team id: finals rank} for one (event id, division id). Only VIQRC
+    publishes these."""
+    try:
+        rows = list(client.iter_event_division_finalist_rankings(*division, per_page=250))
+    except VexEventsNotFoundError:
+        return {}
+    return {(r.get("team") or {}).get("id"): r.get("rank") for r in rows}
 
 
 def refresh() -> Optional[Dict[str, Any]]:
@@ -42,20 +128,31 @@ def refresh() -> Optional[Dict[str, Any]]:
 
     warnings: List[str] = []
 
-    def _events_for(entry: Tuple[Dict[str, str], Optional[dict]]) -> List[Dict[str, Any]]:
+    def _season_for(
+        entry: Tuple[Dict[str, str], Optional[dict]]
+    ) -> Tuple[List[Dict[str, Any]], Dict[int, Dict[str, Any]]]:
         team_cfg, team = entry
-        if team is None:
-            return []
         season_id = season_ids.get(team_cfg["program"])
-        if season_id is None:
-            return []
-        page = client.get_team_events(team["id"], seasons=[season_id])
-        return page.get("data") or []
+        if team is None or season_id is None:
+            return [], {}
+        events = list(client.iter_team_events(team["id"], seasons=[season_id], per_page=250))
+        return events, _season_results(client, team_cfg["program"], team["id"], season_id)
 
-    events_lists = run_parallel(resolved, _events_for)
+    seasons = run_parallel(resolved, _season_for)
+
+    divisions = {
+        (event_id, result["divisionId"])
+        for (team_cfg, _), (_, results) in zip(resolved, seasons)
+        if team_cfg["program"] == "VIQRC"
+        for event_id, result in results.items()
+        if result["divisionId"] is not None
+    }
+    finalist_ranks = dict(
+        zip(divisions, run_parallel(divisions, lambda d: _finalist_ranks(client, d)))
+    )
 
     groups: Dict[Tuple[str, int], Dict[str, Any]] = {}
-    for (team_cfg, team), events in zip(resolved, events_lists):
+    for (team_cfg, team), (events, results) in zip(resolved, seasons):
         if team is None:
             warnings.append(f"Team {team_cfg['number']} ({team_cfg['program']}): number not found")
             continue
@@ -75,8 +172,20 @@ def refresh() -> Optional[Dict[str, Any]]:
                     "teams": [],
                 },
             )
+            result = results.get(event_id, {})
+            finals = result.get("finals")
+            if team_cfg["program"] == "VIQRC":
+                finals = finalist_ranks.get((event_id, result.get("divisionId")), {}).get(team["id"])
             bucket["teams"].append(
-                {"number": team_cfg["number"], "name": team.get("name"), "program": team_cfg["program"]}
+                {
+                    "number": team_cfg["number"],
+                    "name": team.get("name"),
+                    "program": team_cfg["program"],
+                    "qualRank": result.get("qualRank"),
+                    "finals": finals,
+                    "skillsRank": result.get("skillsRank"),
+                    "awards": result.get("awards", []),
+                }
             )
 
     event_groups = list(groups.values())

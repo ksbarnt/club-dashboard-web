@@ -5,6 +5,18 @@ import { includes as showProgram } from "./program-filter.js";
 
 export const REFRESH_MS = 24 * 60 * 60 * 1000;
 
+// [header, width] -- fixed widths keep columns aligned across event tables.
+const COLUMNS = [
+  ["Team", "10%"],
+  ["Name", "20%"],
+  ["Qual Rank", "10%"],
+  ["Finals Rank", "13%"],
+  ["Skills Rank", "10%"],
+  ["Awards", "37%"],
+];
+
+const display = (value) => value ?? "—";
+
 function formatDateRange(start, end) {
   if (!start) return "";
   const opts = { month: "short", day: "numeric", year: "numeric" };
@@ -30,7 +42,7 @@ function renderProgram(container, events, programAbbr, label) {
   container.appendChild(el("h5", { className: "mt-3", text: label }));
 
   events.forEach((group) => {
-    const card = el("div", { className: "mb-4" });
+    const card = el("div", { className: "mb-4 table-responsive" });
     card.appendChild(
       el("h6", { className: "mb-1" }, [
         eventLink(group.eventName, group.sku),
@@ -43,13 +55,25 @@ function renderProgram(container, events, programAbbr, label) {
 
     const table = el("table", { className: "table table-bordered table-sm align-middle mb-0" });
     const thead = el("thead", { className: programTableClass(programAbbr) }, [
-      el("tr", {}, [el("th", { text: "Team" }), el("th", { text: "Name" })]),
+      el(
+        "tr",
+        {},
+        COLUMNS.map(([text, width]) => el("th", { text, width }))
+      ),
     ]);
     const tbody = el("tbody");
     group.teams.forEach((team) => {
       const badge = teamLink(team.number, programAbbr);
+      const awards = (team.awards || []).map((title) => el("div", { text: title }));
       tbody.appendChild(
-        el("tr", {}, [el("td", {}, badge), el("td", { text: team.name || "" })])
+        el("tr", {}, [
+          el("td", {}, badge),
+          el("td", { text: team.name || "" }),
+          el("td", { text: display(team.qualRank) }),
+          el("td", { text: display(team.finals) }),
+          el("td", { text: display(team.skillsRank) }),
+          awards.length ? el("td", {}, awards) : el("td", { text: display() }),
+        ])
       );
     });
     table.appendChild(thead);
