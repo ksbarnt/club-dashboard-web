@@ -15,8 +15,10 @@ from pyvexevents import VexEventsClient
 
 logger = logging.getLogger(__name__)
 
-MAX_RETRIES = 3  # retries of a 429, on top of the first attempt
-MAX_RETRY_WAIT = 120  # seconds; asked to wait longer than this, we give up
+MAX_RETRIES = 5  # retries of a 429, on top of the first attempt
+BACKOFF_BASE = 5  # seconds; waits are 5, 25, 125, 625, 625
+MAX_BACKOFF = 625
+MAX_RETRY_AFTER = 3125  # asked by Retry-After to wait longer, we give up
 
 _RATE_LIMIT_HEADERS = (
     "Retry-After",
@@ -31,20 +33,22 @@ _RATE_LIMIT_HEADERS = (
 )
 
 
-def _retry_delay(response: requests.Response, retry: int) -> float:
-    """Seconds to wait before retry number ``retry`` (1-based): what
-    Retry-After asks for (seconds or an HTTP date), else exponential backoff
-    with jitter so parallel workers don't all come back at once."""
+def _retry_after(response: requests.Response) -> Optional[float]:
+    """Seconds Retry-After asks for (given as seconds or an HTTP date), or
+    None if it's absent, unreadable, or not in the future -- a 0 would have
+    us hammering a server that just rate limited us."""
     value = (response.headers.get("Retry-After") or "").strip()
+    if not value:
+        return None
     if value.isdigit():
-        return float(value)
-    if value:
+        seconds = float(value)
+    else:
         try:
             until = parsedate_to_datetime(value)
-            return max(0.0, (until - datetime.now(timezone.utc)).total_seconds())
+            seconds = (until - datetime.now(timezone.utc)).total_seconds()
         except (TypeError, ValueError):
-            pass
-    return 2 ** (retry - 1) + random.random()
+            return None
+    return seconds if seconds > 0 else None
 
 
 class _LoggingSession(requests.Session):
@@ -79,10 +83,12 @@ class _LoggingSession(requests.Session):
                 for name in _RATE_LIMIT_HEADERS
                 if name in response.headers
             )
-            delay = _retry_delay(response, retry + 1)
+            asked = _retry_after(response)
+            # Jitter keeps parallel workers from all coming back at once.
+            delay = asked if asked is not None else min(BACKOFF_BASE ** (retry + 1), MAX_BACKOFF) + random.random()
             if retry >= MAX_RETRIES:
                 action = "giving up: no retries left"
-            elif delay > MAX_RETRY_WAIT:
+            elif asked is not None and asked > MAX_RETRY_AFTER:
                 action = f"giving up: asked to wait {delay:.0f}s"
             else:
                 action = f"retrying in {delay:.1f}s"
