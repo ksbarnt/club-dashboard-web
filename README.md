@@ -41,6 +41,10 @@ The background refresh scheduler (see below) assumes a single process — don't 
 
 Alternatively, `gunicorn -w 2 -b 0.0.0.0:8000 wsgi:application` still works as a WSGI server, but note the scheduler isn't multi-worker-safe: with more than one worker, each worker runs its own copy of the schedule.
 
+## Logs
+
+The app logs to `instance/logs/club_dashboard.log`, including each VEX Events API request (method, path, query, body) and the HTTP status of its response. Headers, and so the API token, are never logged. The file rotates weekly (Monday at midnight, server time) and the 4 most recent prior files are kept. Like the scheduler, rotation assumes a single process.
+
 ## Using the dashboard
 
 1. Visit `/settings/login`, sign in with the password you hashed above, and configure the VEX API token, event region, seasons, and tracked teams at `/settings`.

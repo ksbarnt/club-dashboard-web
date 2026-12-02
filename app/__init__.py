@@ -24,7 +24,7 @@ def create_app() -> Flask:
     from . import db
     from .api import api_bp, external_bp
     from .auth import auth_bp
-    from .services import scheduler
+    from .services import logs, scheduler
     from .services.errors import register_error_handlers
     from .settings_views import settings_bp
 
@@ -40,6 +40,7 @@ def create_app() -> Flask:
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.permanent_session_lifetime = timedelta(hours=12)
 
+    logs.init_app(app)
     db.init_app(app)
 
     app.register_blueprint(api_bp)
