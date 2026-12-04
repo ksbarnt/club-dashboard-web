@@ -31,6 +31,7 @@ function renderProgramTable(container, groups, programAbbr, label) {
     el("tr", {}, [
       el("th", { text: "Team" }),
       el("th", { text: "Rank" }),
+      el("th", { text: "Finals Rank" }),
       el("th", { text: "Skills Rank" }),
       el("th", { text: "Combined" }),
       el("th", { text: "Driver" }),
@@ -43,7 +44,7 @@ function renderProgramTable(container, groups, programAbbr, label) {
       el("tr", {}, [
         el(
           "td",
-          { colSpan: 6, className: "table-group-header fw-semibold" },
+          { colSpan: 7, className: "table-group-header fw-semibold" },
           eventLink(group.eventName, group.sku)
         ),
       ])
@@ -54,6 +55,8 @@ function renderProgramTable(container, groups, programAbbr, label) {
         el("tr", {}, [
           el("td", {}, badge),
           el("td", { text: formatRank(team.eventRank) }),
+          // VIQRC: finals rank. V5RC: elimination result, e.g. "Semifinalist".
+          el("td", { text: formatRank(team.finals) }),
           el("td", { text: formatRank(team.skillsRank) }),
           el("td", { text: formatCombined(team.driverScore, team.autoScore) }),
           el("td", { text: formatScore(team.driverScore, team.driverAttempts) }),
