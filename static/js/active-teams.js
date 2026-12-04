@@ -14,6 +14,12 @@ function formatScore(score, attempts) {
   return `${score} (${attempts ?? 0}/3)`;
 }
 
+// Driver + Autonomous; "--" until at least one has been run.
+function formatCombined(driver, auto) {
+  if (driver == null && auto == null) return "--";
+  return String((driver ?? 0) + (auto ?? 0));
+}
+
 function renderProgramTable(container, groups, programAbbr, label) {
   container.innerHTML = "";
   if (!groups || groups.length === 0) return;
@@ -26,6 +32,7 @@ function renderProgramTable(container, groups, programAbbr, label) {
       el("th", { text: "Team" }),
       el("th", { text: "Rank" }),
       el("th", { text: "Skills Rank" }),
+      el("th", { text: "Combined" }),
       el("th", { text: "Driver" }),
       el("th", { text: "Autonomous" }),
     ]),
@@ -36,7 +43,7 @@ function renderProgramTable(container, groups, programAbbr, label) {
       el("tr", {}, [
         el(
           "td",
-          { colSpan: 5, className: "table-group-header fw-semibold" },
+          { colSpan: 6, className: "table-group-header fw-semibold" },
           eventLink(group.eventName, group.sku)
         ),
       ])
@@ -48,6 +55,7 @@ function renderProgramTable(container, groups, programAbbr, label) {
           el("td", {}, badge),
           el("td", { text: formatRank(team.eventRank) }),
           el("td", { text: formatRank(team.skillsRank) }),
+          el("td", { text: formatCombined(team.driverScore, team.autoScore) }),
           el("td", { text: formatScore(team.driverScore, team.driverAttempts) }),
           el("td", { text: formatScore(team.autoScore, team.autoAttempts) }),
         ])
